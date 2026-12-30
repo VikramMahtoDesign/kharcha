@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kharcha</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#1d3f72">
+<style>
+:root{color-scheme:light;--bg:#e8eef4;--sheet:#fbfdff;--ink:#16263d;--mute:#56677e;--rule:#c3d3e6;--blue:#1d3f72;--on:#fff;--red:#a52d35}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1724;--sheet:#182335;--ink:#e3ecf8;--mute:#9db0c9;--rule:#304562;--blue:#8fb6ee;--on:#0f1724;--red:#f0959b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif}
+main{max-width:480px;margin:auto;padding:16px}
+header{display:flex;align-items:center;justify-content:space-between}
+h1,h2{font:600 1.15rem Georgia,serif;margin:16px 0 8px}
+#total{font:700 2.6rem Georgia,serif;text-align:center;margin:8px 0 16px;border-bottom:3px double var(--rule)}
+input,select,button{font:inherit;color:var(--ink);background:var(--sheet);border:1px solid var(--rule);border-radius:6px;padding:11px;min-width:0}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--blue)}
+form{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+form .wide{grid-column:1/-1}
+.primary{background:var(--blue);color:var(--on);border:0;font-weight:600}
+ul{list-style:none;margin:0;padding:0;background:var(--sheet)}
+li{display:flex;gap:8px;align-items:center;padding:10px;border-bottom:1px solid var(--rule)}
+li span{flex:1;overflow-wrap:anywhere}
+small{display:block;color:var(--mute)}
+li b{font-variant-numeric:tabular-nums}
+li button{color:var(--red);border:0;background:none}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+</style>
+</head>
+<body>
+<main>
+<header><button id="prev" aria-label="Previous month">‹</button><h1 id="month"></h1><button id="next" aria-label="Next month">›</button></header>
+<div id="total"></div>
+<form id="form">
+<input id="amount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="Amount (₹)" required aria-label="Amount">
+<select id="cat" aria-label="Category"><option>Food</option><option>Travel</option><option>Rent</option><option>Bills</option><option>Shopping</option><option>Health</option><option>Other</option></select>
+<input id="note" placeholder="Note (optional)" aria-label="Note">
+<input id="date" type="date" required aria-label="Date">
+<button class="primary wide">Add expense</button>
+</form>
+<h2>By category</h2><ul id="cats"></ul>
+<h2>Entries</h2><ul id="list"></ul>
+<div class="tools"><button id="csv">Export CSV</button><button id="backup">Save backup</button><button id="restore">Restore backup</button><input id="file" type="file" accept=".json" hidden></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const pad=n=>String(n).padStart(2,'0');
+const today=()=>{const d=new Date();return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`};
+const money=n=>'₹'+n.toLocaleString('en-IN',{maximumFractionDigits:2});
+let db,all=[],view=new Date();view.setDate(1);
+
+const open=indexedDB.open('kharcha',1);
+open.onupgradeneeded=()=>open.result.createObjectStore('x',{keyPath:'id'});
+open.onsuccess=()=>{db=open.result;load()};
+open.onerror=()=>alert('Storage is blocked. Open the app outside private mode.');
+navigator.storage?.persist?.();
+
+function load(){const r=db.transaction('x').objectStore('x').getAll();r.onsuccess=()=>{all=r.result;draw()}}
+function write(fn){const t=db.transaction('x','readwrite');fn(t.objectStore('x'));t.oncomplete=load;t.onabort=()=>alert('Could not save. Check free space on your phone.')}
+function row(title,sub,amt){const li=document.createElement('li'),s=document.createElement('span'),b=document.createElement('b'),m=document.createElement('small');s.textContent=title;m.textContent=sub;s.append(m);b.textContent=money(amt);li.append(s,b);return li}
+
+function draw(){
+  const key=`${view.getFullYear()}-${pad(view.getMonth()+1)}`;
+  const items=all.filter(e=>e.date.startsWith(key)).sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id));
+  $('month').textContent=view.toLocaleDateString('en-IN',{month:'long',year:'numeric'});
+  $('total').textContent=money(items.reduce((s,e)=>s+e.amount,0));
+  const sums={};items.forEach(e=>sums[e.cat]=(sums[e.cat]||0)+e.amount);
+  $('cats').replaceChildren(...Object.entries(sums).sort((a,b)=>b[1]-a[1]).map(([c,v])=>row(c,'',v)));
+  $('list').replaceChildren(...items.map(e=>{const li=row(e.note||e.cat,`${e.date}, ${e.cat}`,e.amount),x=document.createElement('button');x.textContent='Delete';x.onclick=()=>confirm('Delete this expense?')&&write(s=>s.delete(e.id));li.append(x);return li}));
+  if(!items.length)$('list').innerHTML='<li>No expenses this month. Add your first one above.</li>';
+}
+
+$('date').value=today();
+$('form').onsubmit=ev=>{ev.preventDefault();if(!db)return;
+  const e={id:Date.now()+'-'+Math.random().toString(36).slice(2),amount:+$('amount').value,cat:$('cat').value,note:$('note').value.trim(),date:$('date').value};
+  view=new Date(e.date+'T00:00');view.setDate(1);write(s=>s.put(e));$('amount').value=$('note').value='';};
+$('prev').onclick=()=>{view.setMonth(view.getMonth()-1);draw()};
+$('next').onclick=()=>{view.setMonth(view.getMonth()+1);draw()};
+
+function save(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click()}
+$('csv').onclick=()=>{const q=v=>{v=String(v);if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
+  save(`expenses-${today()}.csv`,'\ufeffDate,Category,Note,Amount\n'+all.map(e=>[e.date,e.cat,e.note,e.amount].map(q).join(',')).join('\n'),'text/csv')};
+$('backup').onclick=()=>save(`kharcha-backup-${today()}.json`,JSON.stringify(all),'application/json');
+$('restore').onclick=()=>$('file').click();
+$('file').onchange=async ev=>{const f=ev.target.files[0];ev.target.value='';if(!f||!db)return;
+  try{const d=JSON.parse(await f.text());
+    if(!d.every(e=>typeof e.id==='string'&&Number.isFinite(e.amount)&&typeof e.date==='string'&&typeof e.cat==='string'))throw 0;
+    write(s=>d.forEach(e=>s.put(e)))}catch{alert('That is not a Kharcha backup file.')}};
+
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
